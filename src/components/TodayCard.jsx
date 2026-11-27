@@ -2,6 +2,7 @@ import React from "react"
 import { fetchScheduleForGroup } from "../api/schedule"
 import { filterByWeek, mergeScheduleData } from "../utils/schedule"
 import { formatLessonRooms, getLessonTiming, getTodayLessons } from "../utils/today"
+import RefreshIcon from "./RefreshIcon"
 import SlidingCapsule from "./SlidingCapsule"
 
 const STORAGE_KEY_GROUP = "schedule_group_id"
@@ -81,7 +82,9 @@ export default function TodayCard({ active = true }) {
                     type="button"
                     onClick={refresh}
                     disabled={state === "loading"}
+                    aria-busy={state === "loading"}
                 >
+                    <RefreshIcon />
                     Обновить
                 </button>
             </div>

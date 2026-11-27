@@ -50,6 +50,10 @@ export default function DashboardView({
     resetEventsFeed,
     request,
     lastMainLoadError,
+    dataSource,
+    cacheSavedAt,
+    isSyncing,
+    syncError,
     loadIndex,
     loadGlobalEvents,
     activeTab,
@@ -159,6 +163,14 @@ export default function DashboardView({
         ? `${formatDisciplineType(selectedDiscipline.Type)} · ${selectedPoints}`
         : "Выберите дисциплину в списке"
 
+    const cacheTimeLabel = cacheSavedAt
+        ? new Date(cacheSavedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+        : ""
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false
+    const cacheLabel = syncError
+        ? (isOffline ? "Из кэша · нет сети" : "Из кэша · не обновлено")
+        : (cacheTimeLabel ? `Из кэша · ${cacheTimeLabel}` : "Из кэша")
+
     const renderDisciplines = () => {
         if (request.index === "loading") {
             return <StateLoading />
@@ -185,6 +197,7 @@ export default function DashboardView({
                     active={isActive}
                     index={index}
                     teachersMap={teachersMap}
+                    syncing={isSyncing}
                     onClick={() => handleDisciplineClick(id)}
                 />
             )
@@ -257,7 +270,13 @@ export default function DashboardView({
                     {isExamType && (
                         <div><dt>Баллы за экзамен</dt><dd>{examRate ?? "-"} / {examMax ?? "-"}</dd></div>
                     )}
-                    <div><dt>Баллы</dt><dd>{subject?.Rate ?? selectedDiscipline?.Rate ?? "-"} / {subject?.MaxCurrentRate ?? selectedDiscipline?.MaxCurrentRate ?? "-"}</dd></div>
+                    <div>
+                        <dt>Баллы</dt>
+                        <dd className="kv-pts-wrap">
+                            {isSyncing && <span className="sync-spinner" aria-hidden="true" />}
+                            <span>{subject?.Rate ?? selectedDiscipline?.Rate ?? "-"} / {subject?.MaxCurrentRate ?? selectedDiscipline?.MaxCurrentRate ?? "-"}</span>
+                        </dd>
+                    </div>
                 </dl>
             </div>
         )
@@ -342,7 +361,7 @@ export default function DashboardView({
                             <span>Семестр</span>
                             <DropdownSelect label="Семестр" value={currentSemesterID} options={semesters.map(semester => ({ value: String(semester.ID), label: formatSemesterLabel(semester) }))} onChange={value => handleSemesterChange({ target: { value } })} disabled={isRefreshing || request.index === "loading"} placeholder={request.semesters === "loading" ? "Загрузка..." : "Семестры не найдены"} />
                         </div>
-                        <button className="btn btn--dark" type="button" onClick={refresh} disabled={isRefreshing || request.index === "loading" || request.detail === "loading"} aria-busy={isRefreshing} aria-label={isRefreshing ? "Обновление данных…" : "Обновить"}>
+                        <button className="btn btn--dark" type="button" onClick={refresh} disabled={isRefreshing || request.index === "loading" || request.detail === "loading"} aria-busy={isRefreshing || isSyncing} aria-label={isRefreshing || isSyncing ? "Обновление данных…" : "Обновить"}>
                             <RefreshIcon />
                             Обновить
                         </button>
@@ -391,6 +410,17 @@ export default function DashboardView({
                             <div className="list__head">
                                 <h2 className="list__title" id="disciplineListTitle">Список дисциплин</h2>
                                 <span className="badge badge--ember">{String(disciplines.length)}</span>
+                                {dataSource === "cache" && (
+                                    <span
+                                        className={`cache-pill ${syncError ? "cache-pill--warn" : ""}`.trim()}
+                                        role="status"
+                                        aria-live="polite"
+                                        title={syncError || undefined}
+                                    >
+                                        {isSyncing && <span className="sync-spinner" aria-hidden="true" />}
+                                        <span>{cacheLabel}</span>
+                                    </span>
+                                )}
                             </div>
                             <SlidingCapsule className="card list" activeKey={selectedDisciplineID} layoutKey={`${currentSemesterID}:${request.index}:${mobileView}:${active}`}>{renderDisciplines()}</SlidingCapsule>
                         </section>

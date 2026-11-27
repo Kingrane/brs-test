@@ -1,7 +1,7 @@
 import React from "react"
 import { formatDisciplinePoints, formatDisciplineType, formatTeacherShortName, getGradePresentation, getIndexTeachersForDiscipline } from "../utils/formatters"
 
-export default function DisciplineCard({ discipline, mark, active, index, teachersMap, onClick }) {
+export default function DisciplineCard({ discipline, mark, active, index, teachersMap, syncing = false, onClick }) {
     const id = String(discipline.ID)
     const grade = getGradePresentation(mark, discipline)
     const teachers = getIndexTeachersForDiscipline(teachersMap, id)
@@ -27,7 +27,10 @@ export default function DisciplineCard({ discipline, mark, active, index, teache
                 <span className="row__meta" title={meta}>{meta || "Тип не указан"}</span>
             </span>
             <span className="row__right">
-                <span className={`row__pts ${hasPoints ? "" : "row__pts--empty"}`.trim()}>{points}</span>
+                <span className="row__pts-wrap">
+                    {syncing && <span className="sync-spinner" aria-hidden="true" />}
+                    <span className={`row__pts ${hasPoints ? "" : "row__pts--empty"}`.trim()}>{points}</span>
+                </span>
                 <span className={`badge badge--${grade.tone}`}>{grade.text}</span>
             </span>
         </button>

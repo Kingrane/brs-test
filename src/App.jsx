@@ -58,10 +58,15 @@ export default function App() {
         ? { ...INITIAL_REQUEST, semesters: "success", index: "success" }
         : INITIAL_REQUEST)
     const [lastMainLoadError, setLastMainLoadError] = useState("")
+    const [dataSource, setDataSource] = useState(bootCache ? "cache" : "live")
+    const [cacheSavedAt, setCacheSavedAt] = useState(bootCache?.savedAt || null)
+    const [isSyncing, setIsSyncing] = useState(false)
+    const [syncError, setSyncError] = useState("")
     const [activeTab, setActiveTab] = useState("grade")
 
     const detailCacheRef = useRef(new Map())
     const detailRequestRef = useRef(0)
+    const indexRequestRef = useRef(0)
     const autoLoginRef = useRef(null)
 
     const selectedDiscipline = useMemo(
@@ -146,10 +151,14 @@ export default function App() {
     }
 
     const loadIndex = async (authToken, semesterID, options = {}) => {
+        const requestID = ++indexRequestRef.current
         if (!semesterID) {
             setDisciplines([])
             setMarks({})
             setTeachersMap({})
+            setDataSource("live")
+            setCacheSavedAt(null)
+            setSyncError("")
             setRequest((prev) => ({ ...prev, index: "success" }))
             return ""
         }
@@ -162,6 +171,8 @@ export default function App() {
                 token: authToken,
                 SemesterID: semesterID
             }, handleDebugLog)
+            if (requestID !== indexRequestRef.current) return
+
             const response = json?.response || {}
             const nextDisciplines = Array.isArray(response.Disciplines) ? response.Disciplines : []
 
@@ -176,6 +187,9 @@ export default function App() {
             })
 
             setRequest((prev) => ({ ...prev, index: "success" }))
+            setDataSource("live")
+            setCacheSavedAt(null)
+            setSyncError("")
             setLastMainLoadError("")
             writeCache(authToken, {
                 semesterID: String(semesterID),
@@ -184,6 +198,7 @@ export default function App() {
                 teachersMap: response.Teachers || {}
             }, remember)
         } catch (error) {
+            if (requestID !== indexRequestRef.current) return
             setRequest((prev) => ({ ...prev, index: silent ? prev.index : "error" }))
             setLastMainLoadError(error.message)
             throw error
@@ -270,6 +285,7 @@ export default function App() {
 
     const resetDashboardData = () => {
         detailRequestRef.current += 1
+        indexRequestRef.current += 1
         setSemesters([])
         setCurrentSemesterID("")
         setRecordbookID("")
@@ -279,6 +295,10 @@ export default function App() {
         setSelectedDisciplineID("")
         setGlobalEvents([])
         setLastMainLoadError("")
+        setDataSource("live")
+        setCacheSavedAt(null)
+        setIsSyncing(false)
+        setSyncError("")
         setRequest(INITIAL_REQUEST)
     }
 
@@ -286,7 +306,12 @@ export default function App() {
         // A silent run refreshes in the background over cached data: no button state,
         // no loader, and a network failure must not throw the user back to login.
         const silent = Boolean(options.silent)
-        if (!silent) setIsLoggingIn(true)
+        if (silent) {
+            setIsSyncing(true)
+            setSyncError("")
+        } else {
+            setIsLoggingIn(true)
+        }
         setToken(authToken)
         setRemember(rememberFlag)
         // The history feed id belongs to the account, so it follows the token.
@@ -305,6 +330,7 @@ export default function App() {
             const tokenRejected = error?.status === 401 || error?.status === 403
             if (silent && !tokenRejected) {
                 setLastMainLoadError(error.message)
+                setSyncError(error.message || "Не удалось обновить данные")
                 return false
             }
 
@@ -320,7 +346,8 @@ export default function App() {
             setLoginStatus({ message: `Ошибка входа: ${error.message}`, type: "error" })
             return false
         } finally {
-            if (!silent) setIsLoggingIn(false)
+            if (silent) setIsSyncing(false)
+            else setIsLoggingIn(false)
         }
     }
 
@@ -356,18 +383,27 @@ export default function App() {
     }
 
     const handleRefresh = async () => {
+        const useSilent = disciplines.length > 0 && request.index !== "error"
+        if (useSilent) {
+            setIsSyncing(true)
+            setSyncError("")
+        }
         try {
-            await loadIndex(token, currentSemesterID)
+            const tasks = [loadIndex(token, currentSemesterID, { silent: useSilent })]
             // The feed is refreshed only when the section is open: another
             // upstream request nobody asked for is wasted load.
             if (mainNav === "events" && recordbookID) {
-                await loadGlobalEvents(token, currentSemesterID, { force: true })
+                tasks.push(loadGlobalEvents(token, currentSemesterID, { force: true }))
             }
             if (selectedDisciplineID) {
-                await selectDiscipline(selectedDisciplineID, { forceReload: true })
+                tasks.push(selectDiscipline(selectedDisciplineID, { forceReload: true }))
             }
-        } catch {
-            return
+            const [indexResult] = await Promise.allSettled(tasks)
+            if (useSilent && indexResult?.status === "rejected") {
+                setSyncError(indexResult.reason?.message || "Не удалось обновить данные")
+            }
+        } finally {
+            if (useSilent) setIsSyncing(false)
         }
     }
 
@@ -455,6 +491,36 @@ export default function App() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [view, mainNav, request.globalEvents, token, currentSemesterID, recordbookID])
 
+    useEffect(() => {
+        if (!authReady || view !== "dashboard" || mainNav !== "disciplines") return
+        if (selectedDisciplineID || !disciplines.length) return
+        if (typeof window === "undefined" || window.innerWidth <= 768) return
+        selectDiscipline(disciplines[0].ID)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [authReady, view, mainNav, selectedDisciplineID, disciplines])
+
+    useEffect(() => {
+        const onOnline = () => {
+            if (view !== "dashboard" || !token || isSyncing) return
+            if (dataSource !== "cache" && !syncError && request.index !== "error") return
+            const useSilent = disciplines.length > 0 && request.index !== "error"
+            if (useSilent) {
+                setIsSyncing(true)
+                setSyncError("")
+            }
+            loadDashboardData(token, { silent: useSilent, semesterID: currentSemesterID })
+                .catch((error) => {
+                    if (useSilent) setSyncError(error?.message || "Не удалось обновить данные")
+                })
+                .finally(() => {
+                    if (useSilent) setIsSyncing(false)
+                })
+        }
+        window.addEventListener("online", onOnline)
+        return () => window.removeEventListener("online", onOnline)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [view, token, isSyncing, dataSource, syncError, request.index, disciplines.length, currentSemesterID])
+
     const mergedTeachers = useMemo(() => {
         if (!selectedDiscipline) return []
         const fromJournal = Array.isArray(detail.journal?.response?.Teachers) ? detail.journal.response.Teachers : []
@@ -529,6 +595,10 @@ export default function App() {
                 resetEventsFeed={resetEventsFeed}
                 request={request}
                 lastMainLoadError={lastMainLoadError}
+                dataSource={dataSource}
+                cacheSavedAt={cacheSavedAt}
+                isSyncing={isSyncing}
+                syncError={syncError}
                 loadIndex={loadIndex}
                 loadGlobalEvents={loadGlobalEvents}
                 activeTab={activeTab}
